@@ -3,7 +3,26 @@ from typing import Callable, Optional, Tuple
 import numpy as np
 import torch
 import torch.nn as nn
-from torchmcubes import marching_cubes
+
+# torchmcubes needs a C++/CUDA compiler to install (painful on Windows).
+# Fall back to PyMCubes (prebuilt wheels) when it is not available.
+try:
+    from torchmcubes import marching_cubes
+
+    MC_BACKEND = "torchmcubes"
+except ImportError:
+    import mcubes
+
+    MC_BACKEND = "pymcubes"
+
+    def marching_cubes(level: torch.Tensor, threshold: float):
+        verts, faces = mcubes.marching_cubes(level.cpu().numpy(), threshold)
+        # PyMCubes returns vertices in array-index order (dim0, dim1, dim2);
+        # torchmcubes returns them reversed. Reverse here so the caller's
+        # [2, 1, 0] swap yields the same result for both backends.
+        verts = torch.from_numpy(verts[:, ::-1].astype(np.float32).copy())
+        faces = torch.from_numpy(faces.astype(np.int64))
+        return verts, faces
 
 
 class IsosurfaceHelper(nn.Module):

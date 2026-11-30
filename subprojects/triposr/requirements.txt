@@ -10,3 +10,6 @@ imageio[ffmpeg]
 gradio
 xatlas==0.0.9
 moderngl==5.10.0
+onnxruntime
+# PyMCubes replaces torchmcubes (needs a C++ compiler), see tsr/models/isosurface.py
+PyMCubes

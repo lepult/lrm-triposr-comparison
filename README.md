@@ -1,84 +1,129 @@
 # Generation Pipeline - Castle 3D Comparison
 
-Automated pipeline to generate and compare 3D models using **OpenLRM** and **TripoSR** for castle images.
+Pipeline to generate and compare 3D models from single castle images using two image-to-3D models:
 
-## Overview
+- **OpenLRM**: open-source implementation of the Large Reconstruction Model (LRM)
+- **TripoSR**: fast 3D object reconstruction from a single image
 
-This pipeline automates 3D reconstruction of castle images using two state-of-the-art models:
-- **OpenLRM**: Large Reconstruction Model (open-source implementation)
-- **TripoSR**: Fast 3D Object Reconstruction from a Single Image
+Each model runs in its own Python virtual environment, because their dependencies conflict (e.g. `transformers`, `numpy`, `trimesh` versions).
+
+## Status
+
+| Component | State |
+|---|---|
+| Repository cleanup | Done |
+| Environment setup (`setup.py`) | Done |
+| OpenLRM inference | Working (verified on CPU) |
+| TripoSR inference | Working (verified on CPU, incl. texture baking) |
+| Pipeline orchestrator (`run_pipeline.py`, `config.yaml`) | **Not implemented yet** |
+| Blender rendering, comparison report | Planned |
+
+Verified on Windows 11, Python 3.12.10, PyTorch 2.15.0 (CPU build), using `data/examples/hydrant.png`:
+
+| Model | Time (CPU) | Output |
+|---|---|---|
+| OpenLRM (`openlrm-mix-base-1.1`) | ~75 s total, ~55 s inference | `.ply`, ~252k vertices, vertex colors |
+| TripoSR (`stabilityai/TripoSR`, mc-resolution 256) | ~35 s after model load | `.obj`, ~39k vertices, watertight, vertex colors |
 
 ## Project Structure
 
 ```
 generation-pipeline/
-├── subprojects/           # Model source code (minimal setup)
-│   ├── openlrm/          # OpenLRM source
-│   └── triposr/          # TripoSR source
+├── subprojects/
+│   ├── openlrm/            # OpenLRM source (inference code + configs)
+│   │   └── .venv-openlrm/  # created by setup.py (git-ignored)
+│   └── triposr/            # TripoSR source (patched, see below)
+│       └── .venv-triposr/  # created by setup.py (git-ignored)
 ├── data/
-│   └── castle_images/    # Input images (add your images here)
-├── outputs/              # Generated meshes and metrics
-├── tasks/                # Pipeline step implementations
-├── orchestrator.py       # Task runner core
-├── run_pipeline.py       # Main entry point
-├── setup.ps1             # Setup script
-└── config.example.yaml   # Configuration template
+│   ├── examples/           # Sample input (hydrant.png) for smoke tests
+│   └── castle_images/      # Your input images (git-ignored)
+├── outputs/                # Generated meshes (git-ignored)
+├── setup.py                # Creates both venvs and installs dependencies
+└── config.example.yaml     # Draft config for the future orchestrator
 ```
 
-## Quick Start
+## Setup
 
-### 1. First-Time Setup
-
-**Requirements**: Python 3.11 or 3.12 (Python 3.14+ is not yet supported by PyTorch)
+**Requirements**: Python 3.11 or 3.12 (newer Python versions may not have PyTorch wheels yet). No C++ compiler is needed.
 
 ```bash
-# From project root directory (works on Windows, Mac, Linux)
-python setup.py
-
-# Or specific setup:
-python setup.py --openlrm-only    # Only OpenLRM
-python setup.py --triposr-only    # Only TripoSR
-python setup.py --verbose         # Verbose output
+# From the project root (Windows, macOS, Linux)
+python setup.py                  # both models
+python setup.py --openlrm-only   # only OpenLRM
+python setup.py --triposr-only   # only TripoSR
+python setup.py --verbose        # show pip output
 ```
 
 This will:
-- Create virtual environments (`.venv-openlrm` and `.venv-triposr`)
-- Install PyTorch 2.15.0 (CPU-only by default)
-- Install all dependencies for both models
-- Create `data/castle_images/` and `outputs/` directories
 
-**Setup Performance**: 
-- First run: ~5-10 minutes (downloads PyTorch ~127 MB + other packages)
-- Subsequent runs: <1 second (skips if already installed)
+- Create `subprojects/openlrm/.venv-openlrm` and `subprojects/triposr/.venv-triposr`
+- Install PyTorch (CPU build by default) and each project's `requirements.txt`
+- Create `data/castle_images/` and `outputs/`
 
-**GPU Support**: If you have an NVIDIA GPU and want CUDA support after initial setup:
-```bash
-# OpenLRM:
-source subprojects/openlrm/.venv-openlrm/bin/activate  # or Scripts\activate on Windows
-pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu118
+A venv that already exists and can `import torch` is skipped. To force a reinstall, delete the venv folder first.
 
-# TripoSR:
-source subprojects/triposr/.venv-triposr/bin/activate
-pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu118
-```
-(Replace `cu118` with your CUDA version: `cu121` for CUDA 12.1, etc.)
-subprojects/openlrm/.venv-openlrm/bin/pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu118
+Model weights are downloaded from Hugging Face on the first run (into `~/.cache/huggingface/`), so the first inference takes longer.
 
-# TripoSR:
-subprojects/triposr/.venv-triposr/bin/pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu118
-```
+## Running the Models
 
-Or manually setup (if setup.py fails):
-```bash
+Until the orchestrator exists, run each model directly with its own venv. Commands are shown for Windows; on macOS/Linux use `.venv-*/bin/python` instead of `.venv-*\Scripts\python.exe`.
+
+### OpenLRM
+
+```powershell
 cd subprojects/openlrm
-python -m venv .venv-openlrm
-.venv-openlrm/bin/pip install -r requirements.txt  # Linux/Mac
-.venv-openlrm\Scripts\pip install -r requirements.txt  # Windows
+.venv-openlrm\Scripts\python.exe -m openlrm.launch infer.lrm `
+    --infer configs/infer-b.yaml `
+    model_name=zxhezexin/openlrm-mix-base-1.1 `
+    image_input=../../data/examples/hydrant.png `
+    export_mesh=true export_video=false `
+    mesh_dump=../../outputs/openlrm
 ```
 
-### 2. Add Your Images
+- `image_input` can be a single image or a folder of images.
+- Use `configs/infer-s.yaml` / `infer-l.yaml` with the matching small / large model.
+- `export_video=true` renders a 160-frame turntable video, which is slow on CPU. Set `video_dump=...` for its output folder.
+- Without `mesh_dump` / `video_dump`, outputs go to `dumps/<model_name>/` inside `subprojects/openlrm`.
+- OpenLRM does **not** remove backgrounds during CLI inference. Use RGBA images or images with a white background.
 
-Copy your castle images to `data/castle_images/`:
+### TripoSR
+
+```powershell
+cd subprojects/triposr
+.venv-triposr\Scripts\python.exe run.py ../../data/examples/hydrant.png `
+    --device cpu `
+    --output-dir ../../outputs/triposr
+```
+
+Useful options:
+
+- `--mc-resolution 256`: marching cubes resolution (higher = finer mesh, slower)
+- `--bake-texture --texture-resolution 2048`: export a UV-textured mesh + `texture.png` instead of vertex colors
+- `--no-remove-bg`: skip the automatic background removal (rembg)
+- `--model-save-format obj|glb`
+- `--device cuda:0`: falls back to CPU automatically if CUDA is unavailable
+
+Outputs go to `<output-dir>/<image index>/mesh.obj` (plus `input.png`, the preprocessed input).
+
+## Local Modifications to the Upstream Code
+
+### TripoSR: `torchmcubes` replaced by `PyMCubes`
+
+Upstream TripoSR installs `torchmcubes` from GitHub, which compiles C++/CUDA code and fails on Windows without the Visual Studio Build Tools. [subprojects/triposr/tsr/models/isosurface.py](subprojects/triposr/tsr/models/isosurface.py) now uses `torchmcubes` if it is installed and otherwise falls back to `PyMCubes` (prebuilt wheels). The fallback produces an equivalent mesh (same axis order, outward-facing normals).
+
+`requirements.txt` additionally lists:
+
+- `PyMCubes`: the marching cubes fallback
+- `onnxruntime`: required by `rembg` (plain `rembg` does not install a runtime)
+
+### OpenLRM: unused optional dependencies
+
+`rembg`, `megfile` and `optimum` are listed in OpenLRM's `requirements.txt` but are not installed in the current venv (their GPU extras fail to install on a CPU-only setup). They are only needed for the Gradio demo (`app.py`), the OpenLRM preprocessing utility, and training datasets, **not** for CLI inference.
+
+## Input Images
+
+Put castle images in `data/castle_images/`:
+
 ```
 data/castle_images/
 ├── castle1.png
@@ -86,116 +131,71 @@ data/castle_images/
 └── ...
 ```
 
-**Note**: Images should ideally have the background removed (white/transparent background). See [Background Removal](#background-removal) if needed.
+For a fair comparison, remove backgrounds **before** feeding images to both models (OpenLRM does not do it itself). Tools:
 
-### 3. Configure Pipeline
+- [Rembg](https://github.com/danielgatis/rembg) (Python CLI, already installed in `.venv-triposr`)
+- [Clipdrop](https://clipdrop.co/) (web)
+- [Remove.bg](https://www.remove.bg/) (web)
 
-```powershell
-cp config.example.yaml config.yaml
-# Edit config.yaml with your preferences
-```
+Then run TripoSR with `--no-remove-bg` so both models get identical input.
 
-### 4. Run Pipeline
+## Planned Pipeline
 
-```powershell
-python run_pipeline.py --config config.yaml
-```
-
-## Configuration
-
-See [config.example.yaml](config.example.yaml) for all options.
-
-### Quality Presets
-
-```yaml
-openlrm:
-  quality_preset: "medium"  # low / medium / high
-
-triposr:
-  quality_preset: "medium"  # low / medium / high
-```
-
-**Presets** trade off between speed and quality:
-- **low**: Fast, lower VRAM usage, lower quality
-- **medium**: Balanced (default)
-- **high**: Best quality, requires more VRAM, slower
-
-### Hardware Settings
-
-```yaml
-device: "cuda:0"            # cuda:0, cuda:1, cpu
-```
-
-## Output
-
-Generated files are organized by image:
+The goal is a single entry point (`python run_pipeline.py --config config.yaml`) that runs both models on all images in `data/castle_images/` with settings from `config.yaml` (see [config.example.yaml](config.example.yaml) for the draft), and writes:
 
 ```
 outputs/
-├── castle1/
-│   ├── meshes_openlrm/
-│   │   └── castle1.ply      # 3D mesh (OpenLRM)
-│   ├── meshes_triposr/
-│   │   └── castle1.obj      # 3D mesh (TripoSR)
-│   └── metrics.json         # Generation time, stats
-└── castle2/
-    └── ...
+└── castle1/
+    ├── meshes_openlrm/castle1.ply
+    ├── meshes_triposr/castle1.obj
+    └── metrics.json        # generation time, vertex/face counts
 ```
 
-## Background Removal
+Planned steps:
 
-Images should have transparent or white backgrounds for best results.
+- `openlrm_generate`, `triposr_generate`: wrap the commands above (each in its own venv via subprocess)
+- `blender_render`: render each mesh from 6 fixed perspectives
+- `comparison_report`: collect metrics and renders for comparison
 
-**Tools to remove backgrounds:**
-- [Rembg](https://github.com/danielgatis/rembg) (Python CLI)
-- [Clipdrop](https://clipdrop.co/) (Web-based)
-- [Remove.bg](https://www.remove.bg/) (Online service)
+### Comparison Strategy
 
-## Pipeline Steps (Current)
-
-Currently implemented:
-- ✅ **openlrm_generate** - Generate 3D model with OpenLRM
-- ✅ **triposr_generate** - Generate 3D model with TripoSR
-
-Planned:
-- 🔄 **blender_render** - Custom Blender rendering from 6 perspectives
-- 🔄 **comparison_report** - Automated quality comparison
-
-## Comparison Strategy
-
-For fair model comparison:
 1. Same input images (backgrounds pre-removed)
-2. Both models generate meshes with identical settings
-3. Render from fixed perspectives in Blender (custom pipeline)
+2. Comparable settings for both models
+3. Render from fixed perspectives in Blender
 4. Manual inspection of mesh quality
 
-**Metrics tracked:**
-- Generation time
-- Mesh complexity (vertex/face count)
-- Mesh quality (subjective visual inspection)
-- Backside plausibility
+Metrics: generation time, mesh complexity (vertex/face count), visual mesh quality, backside plausibility.
+
+## GPU Support (optional)
+
+Both venvs currently use the CPU build of PyTorch. To use an NVIDIA GPU, reinstall PyTorch with CUDA in each venv (pick the index URL matching your CUDA version from [pytorch.org](https://pytorch.org/get-started/locally/)):
+
+```powershell
+subprojects\openlrm\.venv-openlrm\Scripts\python.exe -m pip install --force-reinstall torch torchvision --index-url https://download.pytorch.org/whl/cu124
+subprojects\triposr\.venv-triposr\Scripts\python.exe -m pip install --force-reinstall torch torchvision --index-url https://download.pytorch.org/whl/cu124
+```
+
+Not tested yet. Note that GPUs with little VRAM (e.g. 4 GB) may need lower settings (smaller `--chunk-size` for TripoSR, smaller model / `mesh_size` for OpenLRM).
 
 ## Troubleshooting
 
-### Virtual Environment Issues
+**Recreate a virtual environment**
 
 ```powershell
-# Remove and recreate
-rm -r subprojects/openlrm/.venv-openlrm
-rm -r subprojects/triposr/.venv-triposr
-.\setup.ps1
+Remove-Item -Recurse -Force subprojects\triposr\.venv-triposr
+python setup.py --triposr-only
 ```
 
-### CUDA/PyTorch Issues
+**Quick environment check**: should print the torch version without errors:
 
 ```powershell
-# Check CUDA version
-nvidia-smi
-
-# Reinstall PyTorch for your CUDA version
-# Edit setup.ps1 or manually:
-pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu118
+subprojects\openlrm\.venv-openlrm\Scripts\python.exe -c "import torch, openlrm.runners.infer.lrm; print(torch.__version__)"
+subprojects\triposr\.venv-triposr\Scripts\python.exe -c "import torch, tsr.system, rembg; print(torch.__version__)"
 ```
+
+(Run each from inside the corresponding `subprojects/...` folder so the project package is importable.)
+
+**`ModuleNotFoundError: No module named 'onnxruntime'`** (TripoSR): `pip install onnxruntime` in `.venv-triposr`.
 
 ## References
 
@@ -206,6 +206,6 @@ pip install torch torchvision torchaudio --index-url https://download.pytorch.or
 
 ## License
 
-- OpenLRM: Apache 2.0
+- OpenLRM: Apache 2.0 (code), see `subprojects/openlrm/LICENSE*` for weights
 - TripoSR: MIT
-- Model weights: See individual project licenses
+- Model weights: see the individual model cards on Hugging Face
