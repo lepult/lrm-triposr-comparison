@@ -112,6 +112,20 @@ Outputs go to `<output-dir>/<image index>/mesh.obj` (plus `input.png`, the prepr
 
 ## Comparing the Results
 
+### Quick way: one command
+
+[tools/generate_and_compare.py](tools/generate_and_compare.py) runs both models and the GLB conversion (step 1 below) for one or more images, one after another. It only uses the standard library, so plain `python` works:
+
+```powershell
+python tools/generate_and_compare.py data/examples/hydrant.png
+python tools/generate_and_compare.py data/castle_images          # every image in the folder
+python tools/generate_and_compare.py data/castle_images --models triposr
+```
+
+Options: `--models openlrm triposr` (default both), `--no-remove-bg` (for images that are already background-free), `--open` (opens the viewer at the end). Takes ~2.5 min per image on CPU. Raw outputs go to `outputs/openlrm/<name>/` and `outputs/triposr/<name>/0/`, viewer files to `outputs/compare/`. Then continue with step 2.
+
+This is a stopgap for testing; the planned pipeline (below) will replace it.
+
 ### 1. Convert to GLB
 
 The viewer needs GLB files with matching names. `tools/to_glb.py` converts a mesh, rotates it into a shared orientation (upright, input view facing the camera), centers it and scales it to unit size, so both models appear the same way. It only needs `trimesh`, so run it with the Python of either venv (from the project root):
