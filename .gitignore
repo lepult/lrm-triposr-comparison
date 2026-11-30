@@ -1,0 +1,54 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+env/
+venv/
+.venv
+.venv-*/
+
+# Virtual Environments
+.venv-openlrm/
+.venv-triposr/
+
+# Data & Outputs
+data/castle_images/*.png
+data/castle_images/*.jpg
+data/castle_images/*.jpeg
+outputs/**/*
+!outputs/.gitkeep
+!data/.gitkeep
+
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*.sublime-*
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Weights & Models (HuggingFace cache)
+~/.cache/huggingface/
+.cache/
+
+# Logs
+*.log
+logs/
+
+# Config overrides
+.env
+.env.local
+config.local.yaml
+
+# Blender artifacts
+*.blend
+*.blend1
+
+# Mesh outputs (optionally ignore if too large)
+# outputs/

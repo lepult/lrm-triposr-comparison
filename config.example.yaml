@@ -1,0 +1,85 @@
+# Configuration for generation-pipeline
+# Copy this to config.yaml and customize as needed
+
+# ======================
+# HARDWARE & ENVIRONMENT
+# ======================
+device: "cuda:0"              # cuda:0, cuda:1, cpu
+batch_size: 1
+num_workers: 0
+
+# ======================
+# OPENLRM SETTINGS
+# ======================
+openlrm:
+  model_name: "zxhezexin/openlrm-mix-base-1.1"
+  
+  # Quality preset: low / medium / high
+  quality_preset: "medium"
+  
+  # Detailed quality settings (overrides preset if set)
+  source_size: 336            # 224/336/448 (larger = better quality, more VRAM)
+  render_size: 288            # Output resolution
+  mesh_size: 384              # Mesh detail
+  frame_size: 2               # Affects inference memory
+  
+  # Rendering
+  render_views: 160
+  render_fps: 40
+  export_video: true
+  export_mesh: true
+
+# ======================
+# TRIPOSR SETTINGS
+# ======================
+triposr:
+  model_name: "stabilityai/TripoSR"
+  
+  # Quality preset: low / medium / high
+  quality_preset: "medium"
+  
+  # Detailed quality settings
+  mc_resolution: 256          # 128/256/512 (marching cubes resolution)
+  chunk_size: 8192            # 0 (no chunking) / 4096 / 8192 (default)
+  texture_resolution: 2048
+  
+  # Background removal
+  remove_background: true
+  foreground_ratio: 0.85
+
+# ======================
+# PIPELINE STEPS
+# ======================
+pipeline:
+  steps:
+    - openlrm_generate
+    - triposr_generate
+    # - blender_render      # TODO: Add later
+    # - comparison_report   # TODO: Add later
+
+# ======================
+# INPUT/OUTPUT PATHS
+# ======================
+paths:
+  images_dir: "./data/castle_images"
+  output_base_dir: "./outputs"
+  meshes_openlrm_dir: "meshes_openlrm"
+  meshes_triposr_dir: "meshes_triposr"
+
+# ======================
+# LOGGING & METRICS
+# ======================
+logging:
+  level: "INFO"               # DEBUG / INFO / WARNING / ERROR
+  save_metrics: true
+  metrics_file: "pipeline_metrics.json"
+  verbose_timing: true
+
+# ======================
+# TIMING & RETRIES
+# ======================
+timing:
+  openlrm_timeout: 3600       # seconds
+  triposr_timeout: 3600
+  retry_count: 1
+  continue_on_error: false    # Stop if any step fails
