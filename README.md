@@ -15,8 +15,8 @@ Each model runs in its own Python virtual environment, because their dependencie
 | Environment setup (`setup.py`) | Done |
 | OpenLRM inference | Working (verified on CPU) |
 | TripoSR inference | Working (verified on CPU, incl. texture baking) |
+| Side-by-side comparison (`tools/to_glb.py` + `viewer/compare.html`) | Working |
 | Pipeline orchestrator (`run_pipeline.py`, `config.yaml`) | **Not implemented yet** |
-| Blender rendering, comparison report | Planned |
 
 Verified on Windows 11, Python 3.12.10, PyTorch 2.15.0 (CPU build), using `data/examples/hydrant.png`:
 
@@ -38,6 +38,11 @@ generation-pipeline/
 │   ├── examples/           # Sample input (hydrant.png) for smoke tests
 │   └── castle_images/      # Your input images (git-ignored)
 ├── outputs/                # Generated meshes (git-ignored)
+│   └── compare/            # Converted GLBs for the viewer (default of to_glb.py)
+├── tools/
+│   └── to_glb.py           # Converts a generated mesh to GLB for the viewer
+├── viewer/
+│   └── compare.html        # Side-by-side 3D comparison page (open in browser)
 ├── setup.py                # Creates both venvs and installs dependencies
 └── config.example.yaml     # Draft config for the future orchestrator
 ```
@@ -105,6 +110,42 @@ Useful options:
 
 Outputs go to `<output-dir>/<image index>/mesh.obj` (plus `input.png`, the preprocessed input).
 
+## Comparing the Results
+
+### 1. Convert to GLB
+
+The viewer needs GLB files with matching names. `tools/to_glb.py` converts a mesh, rotates it into a shared orientation (upright, input view facing the camera), centers it and scales it to unit size, so both models appear the same way. It only needs `trimesh`, so run it with the Python of either venv (from the project root):
+
+```powershell
+$py = "subprojects\triposr\.venv-triposr\Scripts\python.exe"
+
+& $py tools/to_glb.py outputs/openlrm/hydrant.ply --model openlrm
+& $py tools/to_glb.py outputs/triposr/0/mesh.obj --model triposr --name hydrant --image data/examples/hydrant.png
+```
+
+Result (default output folder `outputs/compare/`, change with `--out`):
+
+```
+outputs/compare/
+├── hydrant_openlrm.glb
+├── hydrant_triposr.glb
+└── hydrant_input.png      # from --image (optional)
+```
+
+- `--name` sets the prefix. It defaults to the input file name, so it's required for TripoSR (`mesh.obj`).
+- `--image` copies the input image next to the meshes so the viewer shows it too. Pass it once per image.
+- Existing files with the same name are overwritten.
+
+### 2. Open the viewer
+
+Open [viewer/compare.html](viewer/compare.html) in a browser (double-click, no server needed), click **Select folder** and choose `outputs/compare`. Alternatively use **Select files** or drag the files onto the page.
+
+- The dropdown (or the ← / → keys) switches between images.
+- **Link cameras**: rotating or zooming one mesh moves the other the same way.
+- **Auto-rotate** turns all meshes in sync. **Reset view** returns to the front view.
+- Files are paired by name: `<name>_<model>.glb` and `<name>_input.png|jpg|webp`. Any model suffix works, so a third method shows up automatically (add its orientation to `ORIENTATIONS` in `to_glb.py`).
+- The page loads the `<model-viewer>` library from a CDN, so it needs internet access.
+
 ## Local Modifications to the Upstream Code
 
 ### TripoSR: `torchmcubes` replaced by `PyMCubes`
@@ -153,9 +194,10 @@ outputs/
 
 Planned steps:
 
+- `remove_background`: implemented separately
 - `openlrm_generate`, `triposr_generate`: wrap the commands above (each in its own venv via subprocess)
-- `blender_render`: render each mesh from 6 fixed perspectives
-- `comparison_report`: collect metrics and renders for comparison
+- `report`: run `tools/to_glb.py` on all results for `viewer/compare.html`
+- Later, optionally: fixed-perspective renders (e.g. headless Blender) for documentation
 
 ### Comparison Strategy
 

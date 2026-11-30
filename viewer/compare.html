@@ -1,0 +1,314 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mesh Compare</title>
+<!--
+  Side-by-side viewer for meshes converted with tools/to_glb.py.
+  Open this file directly in a browser (double-click), click "Select folder"
+  and pick the folder with the converted files (default: outputs/compare).
+
+  Expected file names: <name>_<model>.glb  and optionally  <name>_input.png|jpg|webp
+  e.g. hydrant_openlrm.glb, hydrant_triposr.glb, hydrant_input.png
+  Any <model> suffix works, so a third method shows up automatically.
+
+  Needs internet access once to load <model-viewer> from the CDN below.
+-->
+<script type="module" src="https://cdn.jsdelivr.net/npm/@google/model-viewer@4.0.0/dist/model-viewer.min.js"></script>
+<style>
+  :root {
+    --bg: #f4f4f2; --panel: #ffffff; --text: #1d1d1b; --muted: #6b6b66;
+    --border: #dcdcd6; --accent: #2f6fdb; --viewer: #e9e9e5;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #161615; --panel: #20201f; --text: #ececea; --muted: #9a9a94;
+      --border: #34342f; --accent: #6b9cf0; --viewer: #2a2a28;
+      color-scheme: dark;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 14px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  header {
+    position: sticky; top: 0; z-index: 2; background: var(--panel);
+    border-bottom: 1px solid var(--border); padding: 10px 16px;
+    display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center;
+  }
+  h1 { font-size: 15px; margin: 0 8px 0 0; font-weight: 600; }
+  .group { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  button, select, label.btn {
+    font: inherit; color: var(--text); background: var(--bg);
+    border: 1px solid var(--border); border-radius: 6px; padding: 5px 10px;
+    cursor: pointer;
+  }
+  button:hover, label.btn:hover { border-color: var(--accent); }
+  button:disabled, select:disabled { opacity: .45; cursor: default; border-color: var(--border); }
+  label.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  select { min-width: 12em; }
+  input[type=file] { display: none; }
+  .check { display: flex; gap: 5px; align-items: center; cursor: pointer; color: var(--muted); }
+  .count { color: var(--muted); min-width: 4.5em; }
+  main { padding: 16px; }
+  #empty {
+    border: 2px dashed var(--border); border-radius: 10px; padding: 48px 16px;
+    text-align: center; color: var(--muted);
+  }
+  #empty code { color: var(--text); }
+  body.dragging #empty { border-color: var(--accent); color: var(--text); }
+  #grid {
+    display: grid; gap: 14px;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  }
+  .card {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+    overflow: hidden; display: flex; flex-direction: column;
+  }
+  .card h2 {
+    font-size: 14px; margin: 0; padding: 8px 12px; font-weight: 600;
+    border-bottom: 1px solid var(--border);
+  }
+  .stage {
+    position: relative; width: 100%; height: min(72vh, 640px); background: var(--viewer);
+  }
+  .stage model-viewer, .stage img { width: 100%; height: 100%; display: block; }
+  .stage img { object-fit: contain; }
+  .stage .missing {
+    position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted);
+  }
+  .card footer {
+    padding: 6px 12px; color: var(--muted); font-size: 12px;
+    border-top: 1px solid var(--border); overflow-wrap: anywhere;
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>Mesh Compare</h1>
+  <div class="group">
+    <label class="btn primary">Select folder
+      <input id="pickDir" type="file" webkitdirectory multiple>
+    </label>
+    <label class="btn">Select files
+      <input id="pickFiles" type="file" multiple accept=".glb,.gltf,.png,.jpg,.jpeg,.webp">
+    </label>
+  </div>
+  <div class="group">
+    <button id="prev" title="Previous (←)" disabled>&larr;</button>
+    <select id="name" disabled><option>no files loaded</option></select>
+    <button id="next" title="Next (→)" disabled>&rarr;</button>
+    <span id="count" class="count"></span>
+  </div>
+  <div class="group">
+    <label class="check"><input id="link" type="checkbox" checked> Link cameras</label>
+    <label class="check"><input id="rotate" type="checkbox"> Auto-rotate</label>
+    <button id="reset" disabled>Reset view</button>
+  </div>
+</header>
+
+<main>
+  <div id="empty">
+    Click <b>Select folder</b> and choose the folder with the converted files
+    (default <code>outputs/compare</code>), or drop the files here.<br><br>
+    Files are paired by name: <code>hydrant_openlrm.glb</code>, <code>hydrant_triposr.glb</code>,
+    <code>hydrant_input.png</code>
+  </div>
+  <div id="grid" hidden></div>
+</main>
+
+<script>
+const MODEL_LABELS = { openlrm: "OpenLRM", triposr: "TripoSR" };
+const MODEL_ORDER = ["openlrm", "triposr"];          // others follow alphabetically
+const FILE_RE = /^(.+)_([^_]+)\.(glb|gltf|png|jpe?g|webp)$/i;
+const DEFAULT_ORBIT = "0deg 75deg 105%";
+
+const $ = (id) => document.getElementById(id);
+let entries = {};          // name -> { input: File|null, models: { model: File } }
+let names = [];
+let objectUrls = [];
+let syncing = false;
+
+function loadFiles(fileList) {
+  objectUrls.forEach(URL.revokeObjectURL);
+  objectUrls = [];
+  entries = {};
+  for (const file of fileList) {
+    const m = file.name.match(FILE_RE);
+    if (!m) continue;
+    const [, name, suffix, ext] = m;
+    const isImage = !/^gltf?$|^glb$/i.test(ext);
+    const e = (entries[name] ??= { input: null, models: {} });
+    if (suffix.toLowerCase() === "input" && isImage) e.input = file;
+    else if (!isImage) e.models[suffix.toLowerCase()] = file;
+  }
+  // only keep names that have at least one model
+  names = Object.keys(entries).filter((n) => Object.keys(entries[n].models).length)
+    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+
+  const sel = $("name");
+  sel.innerHTML = "";
+  for (const n of names) sel.add(new Option(n, n));
+  const has = names.length > 0;
+  for (const id of ["name", "prev", "next", "reset"]) $(id).disabled = !has;
+  $("empty").hidden = has;
+  $("grid").hidden = !has;
+  if (!has) {
+    sel.add(new Option("no matching files"));
+    $("empty").innerHTML = "No files named <code>&lt;name&gt;_&lt;model&gt;.glb</code> found " +
+      "in the selection. Convert meshes with <code>tools/to_glb.py</code> first.";
+    $("count").textContent = "";
+    return;
+  }
+  show(names[0]);
+}
+
+function urlFor(file) {
+  const url = URL.createObjectURL(file);
+  objectUrls.push(url);
+  return url;
+}
+
+function sortedModels(models) {
+  return Object.keys(models).sort((a, b) => {
+    const ia = MODEL_ORDER.indexOf(a), ib = MODEL_ORDER.indexOf(b);
+    if (ia !== -1 || ib !== -1) return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+    return a.localeCompare(b);
+  });
+}
+
+function fmtSize(bytes) {
+  return bytes > 1e6 ? (bytes / 1e6).toFixed(1) + " MB" : Math.round(bytes / 1e3) + " kB";
+}
+
+function card(title, stageContent, footer) {
+  const el = document.createElement("section");
+  el.className = "card";
+  el.innerHTML = `<h2></h2><div class="stage"></div><footer></footer>`;
+  el.querySelector("h2").textContent = title;
+  el.querySelector(".stage").append(stageContent);
+  el.querySelector("footer").textContent = footer;
+  return el;
+}
+
+function show(name) {
+  // free URLs of the previous image (the current selection is re-created below)
+  objectUrls.forEach(URL.revokeObjectURL);
+  objectUrls = [];
+
+  const e = entries[name];
+  const idx = names.indexOf(name);
+  $("name").value = name;
+  $("count").textContent = `${idx + 1} / ${names.length}`;
+  const grid = $("grid");
+  grid.innerHTML = "";
+
+  if (e.input) {
+    const img = document.createElement("img");
+    img.src = urlFor(e.input);
+    img.alt = `input image ${name}`;
+    grid.append(card("Input", img, `${e.input.name} · ${fmtSize(e.input.size)}`));
+  } else {
+    const ph = document.createElement("div");
+    ph.className = "missing";
+    ph.textContent = "no input image (optional, see to_glb.py --image)";
+    grid.append(card("Input", ph, "—"));
+  }
+
+  for (const model of sortedModels(e.models)) {
+    const file = e.models[model];
+    const mv = document.createElement("model-viewer");
+    mv.setAttribute("src", urlFor(file));
+    mv.setAttribute("alt", `${MODEL_LABELS[model] ?? model} mesh of ${name}`);
+    mv.setAttribute("camera-controls", "");
+    mv.setAttribute("touch-action", "pan-y");
+    mv.setAttribute("interaction-prompt", "none");
+    mv.setAttribute("environment-image", "neutral");
+    mv.setAttribute("shadow-intensity", "0");
+    mv.setAttribute("camera-orbit", DEFAULT_ORBIT);
+    mv.setAttribute("rotation-per-second", "20deg");
+    mv.setAttribute("auto-rotate-delay", "0");
+    if ($("rotate").checked) mv.setAttribute("auto-rotate", "");
+
+    mv.addEventListener("error", () => {
+      const err = document.createElement("div");
+      err.className = "missing";
+      err.textContent = "could not load this file";
+      mv.after(err);
+    });
+    mv.addEventListener("camera-change", onCameraChange);
+
+    grid.append(card(MODEL_LABELS[model] ?? model, mv, `${file.name} · ${fmtSize(file.size)}`));
+  }
+}
+
+function viewers() {
+  return [...document.querySelectorAll("model-viewer")];
+}
+
+// Copy the camera of the viewer the user is dragging to all other viewers.
+// Meshes are normalized to the same size by to_glb.py, so absolute orbits match.
+function onCameraChange(ev) {
+  if (syncing || !$("link").checked || ev.detail.source !== "user-interaction") return;
+  const src = ev.target;
+  const orbit = src.getCameraOrbit().toString();
+  const target = src.getCameraTarget().toString();
+  const fov = `${src.getFieldOfView()}deg`;
+  const turntable = src.turntableRotation;   // auto-rotate spins the model, not the camera
+  syncing = true;
+  for (const v of viewers()) {
+    if (v === src) continue;
+    v.cameraOrbit = orbit;
+    v.cameraTarget = target;
+    v.fieldOfView = fov;
+    v.resetTurntableRotation(turntable);
+    v.jumpCameraToGoal();
+  }
+  syncing = false;
+}
+
+function resetViews() {
+  for (const v of viewers()) {
+    v.cameraOrbit = DEFAULT_ORBIT;
+    v.cameraTarget = "auto auto auto";
+    v.fieldOfView = "auto";
+    v.resetTurntableRotation(0);
+    v.jumpCameraToGoal();
+  }
+}
+
+function step(delta) {
+  if (!names.length) return;
+  const i = (names.indexOf($("name").value) + delta + names.length) % names.length;
+  show(names[i]);
+}
+
+$("pickDir").addEventListener("change", (e) => loadFiles(e.target.files));
+$("pickFiles").addEventListener("change", (e) => loadFiles(e.target.files));
+$("name").addEventListener("change", (e) => show(e.target.value));
+$("prev").addEventListener("click", () => step(-1));
+$("next").addEventListener("click", () => step(1));
+$("reset").addEventListener("click", resetViews);
+$("rotate").addEventListener("change", (e) => {
+  resetViews();   // start all turntables from the same angle so they stay in sync
+  for (const v of viewers()) v.autoRotate = e.target.checked;
+});
+document.addEventListener("keydown", (e) => {
+  if (e.target.tagName === "SELECT" || e.target.tagName === "INPUT") return;
+  if (e.key === "ArrowLeft") step(-1);
+  if (e.key === "ArrowRight") step(1);
+});
+
+// drag & drop of files (folders: use "Select folder")
+document.addEventListener("dragover", (e) => { e.preventDefault(); document.body.classList.add("dragging"); });
+document.addEventListener("dragleave", (e) => { if (!e.relatedTarget) document.body.classList.remove("dragging"); });
+document.addEventListener("drop", (e) => {
+  e.preventDefault();
+  document.body.classList.remove("dragging");
+  if (e.dataTransfer.files.length) loadFiles(e.dataTransfer.files);
+});
+</script>
+</body>
+</html>
